@@ -2,13 +2,21 @@
 # Pont entre le Dashboard (app.py) et le reste du projet.
 
 
-
 import json
 import re
 from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
+
+from database.db import init_db
+
+# imports from database
+from database.repository import (
+    save_audit as save_audit_sqlite,
+    get_all_audits,
+    get_audit_results
+)
 
 from engine.scoring import calculate_score
 
@@ -251,45 +259,37 @@ def to_dashboard_data(results, agent_name):
 HISTORY_DIR = ROOT_DIR / "dashboard" / "data"
 HISTORY_FILE = HISTORY_DIR / "audit_history.json"
 
+# =========================================================
+# Historique des audits - SQLite
+# =========================================================
 
 def _read_records():
-    """Lit les audits enregistrés. Retourne [] si le fichier n'existe pas
-    ou est illisible."""
-    try:
-        data = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    return data if isinstance(data, list) else []
+    """Récupère les audits et leurs résultats depuis SQLite."""
+
+    init_db()
+
+    records = []
+
+    for audit in get_all_audits():
+
+        record = {
+            "id": str(audit["id"]),
+            "date": audit["date"],
+            "agent": audit["agent"],
+            "results": get_audit_results(audit["id"])
+        }
+
+        records.append(record)
+
+    return records
 
 
 def save_audit(agent_name, results):
-    """Ajoute un audit à l'historique et retourne son identifiant."""
-    HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+    """Enregistre un audit dans la base SQLite."""
 
-    # Fichier abîmé : on le met de côté au lieu de l'écraser
-    if HISTORY_FILE.exists() and not _read_records():
-        try:
-            json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            HISTORY_FILE.replace(HISTORY_DIR / "audit_history.corrupt.json")
+    init_db()
 
-    records = _read_records()
-    now = datetime.now()
-    record = {
-        "id": now.strftime("%Y%m%d%H%M%S"),
-        "date": now.isoformat(timespec="seconds"),
-        "agent": agent_name,
-        "results": results,
-    }
-    records.append(record)
-
-    tmp_file = HISTORY_FILE.with_suffix(".tmp")
-    tmp_file.write_text(
-        json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    tmp_file.replace(HISTORY_FILE)
-    return record["id"]
-
+    return save_audit_sqlite(agent_name, results)
 
 def load_history_frames():
     """Retourne (HISTORY, CATEGORY_SCORES, SCENARIOS) dans le format attendu
